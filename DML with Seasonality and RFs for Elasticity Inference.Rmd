@@ -1,0 +1,438 @@
+---
+title: "HW 8"
+author: "Noah brandes"
+date: "2024-11-19"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Double Machine Learning w/ Tree Classification
+
+```{r load data}
+setwd("C:/Users/School/OneDrive/Desktop/ECON 487")
+oj <-  read.csv("oj.csv")
+library('ggplot2')
+library('randomForest')
+library('data.table')
+library('dplyr')
+library('tidyr')
+library('rpart')
+library('broom')
+library('knitr')
+library('tidyverse')
+library('janitor')
+library('maptree')
+set.seed(487)
+```
+
+```{r Data Cleaning}
+oj <- mutate(oj, logprice = log(price)) %>%
+  mutate(move = exp(logmove)) %>%
+  clean_names()
+
+# Creates df w/ store-week combinations and values for each brand-[logmove, logprice, feat] combination
+oj_wide <- oj %>% 
+  pivot_longer(c(logmove, move, logprice, price, feat)) %>% # Puts into long format, separating rows for logmove, logprice, feat
+  mutate(name = str_c(name, brand, sep = '_')) %>% # Names rows by variable_brand combinations
+  pivot_wider(id_cols = c(store, week), names_from = name, values_from = value) # Puts back into wide format w/ new names and separation
+
+# Classifying Observations
+oj_classify <- oj %>%
+  left_join(oj_wide, by = c('store', 'week')) %>%
+  na.omit()
+
+oj_classify <- oj_classify %>%
+  mutate(weighted_mean = (move_dominicks*price_dominicks + move_minute.maid*price_minute.maid +
+         move_tropicana*price_tropicana) / (move_dominicks + move_minute.maid + move_tropicana))
+
+dataToPass <- oj_classify[, c("weighted_mean", "age60", "educ", "ethnic", "income",  
+                     "hhlarge", "workwom", "hval150", "sstrdist", "cpdist5")]
+demoFit <- rpart(as.formula(weighted_mean ~ .), data=dataToPass, method="anova",
+             cp=0.007)
+draw.tree(demoFit)
+oj$leaf <- demoFit$where
+
+oj_clean <- select(oj, -sstrvol, -cpwvol5) %>%
+  na.omit()
+
+coef(lm(logmove ~ logprice, data = oj))
+```
+
+``` {r Seasonality Post-Segmented} 
+# Segmenting Data into Demographic Classifications w/ Lagged Prices
+low <- oj_clean %>%
+  subset(leaf == 2)
+medium <- oj_clean %>%
+  subset(leaf == 4)
+high <- oj_clean %>%
+  subset(leaf == 5)
+
+# Controlling for Seasonality Within Demographic Groups
+# (ie demographics impact seasonal fixed effects)
+seasonal_logmove_low = loess(logmove ~ week, data = low, span = 0.05)
+low$seasonal_residual_logmove <- low$logmove - predict(seasonal_logmove_low)
+seasonal_logprice_low = loess(logprice ~ week, data = low, span = 0.05)
+low$seasonal_residual_logprice <- low$logprice - predict(seasonal_logprice_low)
+
+seasonal_logmove_medium = loess(logmove ~ week, data = medium, span = 0.05)
+medium$seasonal_residual_logmove <- medium$logmove - predict(seasonal_logmove_medium)
+seasonal_logprice_medium = loess(logprice ~ week, data = medium, span = 0.05)
+medium$seasonal_residual_logprice <- medium$logprice - predict(seasonal_logprice_medium)
+
+seasonal_logmove_high = loess(logmove ~ week, data = high, span = 0.05)
+high$seasonal_residual_logmove <- high$logmove - predict(seasonal_logmove_high)
+seasonal_logprice_high = loess(logprice ~ week, data = high, span = 0.05)
+high$seasonal_residual_logprice <- high$logprice - predict(seasonal_logprice_high)
+
+coef(lm(logmove ~ logprice, data = high))
+coef(lm(seasonal_residual_logmove ~ seasonal_residual_logprice, data = high))
+```
+
+
+``` {r Lagged Seasonal Residuals}
+# Adding Lagged Prices
+low_lag_1 <- low %>%
+  mutate(week = week + 1) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_1')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+low_lag_2 <- low %>%
+  mutate(week = week + 2) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_2')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+low_lag_3 <- low %>%
+  mutate(week = week + 3) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_3')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+low_lagged <- low %>%
+  left_join(low_lag_1, by = c('store', 'brand', 'week')) %>%
+  left_join(low_lag_2, by = c('store', 'brand', 'week')) %>%
+  left_join(low_lag_3, by = c('store', 'brand', 'week')) %>%
+  na.omit()
+
+
+medium_lag_1 <- medium %>%
+  mutate(week = week + 1) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_1')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+medium_lag_2 <- medium %>%
+  mutate(week = week + 2) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_2')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+medium_lag_3 <- medium %>%
+  mutate(week = week + 3) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_3')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+medium_lagged <- medium %>%
+  left_join(medium_lag_1, by = c('store', 'brand', 'week')) %>%
+  left_join(medium_lag_2, by = c('store', 'brand', 'week')) %>%
+  left_join(medium_lag_3, by = c('store', 'brand', 'week')) %>%
+  na.omit()
+
+
+high_lag_1 <- high %>%
+  mutate(week = week + 1) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_1')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+high_lag_2 <- high %>%
+  mutate(week = week + 2) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_2')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+high_lag_3 <- high %>%
+  mutate(week = week + 3) %>%
+  select(store, week, brand, seasonal_residual_logmove, seasonal_residual_logprice, feat) %>%
+  rename_with(~(str_c(.x, '_lag_3')), .cols = c("seasonal_residual_logprice", 
+              "seasonal_residual_logmove", "feat"))
+high_lagged <- high %>%
+  left_join(high_lag_1, by = c('store', 'brand', 'week')) %>%
+  left_join(high_lag_2, by = c('store', 'brand', 'week')) %>%
+  left_join(high_lag_3, by = c('store', 'brand', 'week')) %>%
+  na.omit()
+```
+
+``` {r Machine Learning Models}
+low_lagged_tropicana <- low_lagged %>%
+  subset(brand == "tropicana")
+low_lagged_minute.maid <- low_lagged %>%
+  subset(brand == "minute.maid")
+low_lagged_dominicks <- low_lagged %>%
+  subset(brand == "dominicks")
+medium_lagged_tropicana <- medium_lagged %>%
+  subset(brand == "tropicana")
+medium_lagged_minute.maid <- medium_lagged %>%
+  subset(brand == "minute.maid")
+medium_lagged_dominicks <- medium_lagged %>%
+  subset(brand == "dominicks")
+high_lagged_tropicana <- high_lagged %>%
+  subset(brand == "tropicana")
+high_lagged_minute.maid <- high_lagged %>%
+  subset(brand == "minute.maid")
+high_lagged_dominicks <- high_lagged %>%
+  subset(brand == "dominicks")
+
+# Random Forests Predicting Price for Tropicana
+low_logprice_rf_tropicana <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = low_lagged_tropicana, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+low_lagged_tropicana$exog_logprice_var <- low_lagged_tropicana$seasonal_residual_logprice - predict(low_logprice_rf_tropicana)
+
+medium_logprice_rf_tropicana <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = medium_lagged_tropicana, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+medium_lagged_tropicana$exog_logprice_var <- medium_lagged_tropicana$seasonal_residual_logprice - predict(medium_logprice_rf_tropicana)
+
+high_logprice_rf_tropicana <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = high_lagged_tropicana, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+high_lagged_tropicana$exog_logprice_var <- high_lagged_tropicana$seasonal_residual_logprice - predict(high_logprice_rf_tropicana)
+
+# Random Forests Predicting Logprice for Minute Maid
+
+low_logprice_rf_minute.maid <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = low_lagged_minute.maid, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+low_lagged_minute.maid$exog_logprice_var <- low_lagged_minute.maid$seasonal_residual_logprice - predict(low_logprice_rf_minute.maid)
+
+medium_logprice_rf_minute.maid <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = medium_lagged_minute.maid, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+medium_lagged_minute.maid$exog_logprice_var <- medium_lagged_minute.maid$seasonal_residual_logprice - predict(medium_logprice_rf_minute.maid)
+
+high_logprice_rf_minute.maid <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = high_lagged_minute.maid, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+high_lagged_minute.maid$exog_logprice_var <- high_lagged_minute.maid$seasonal_residual_logprice - predict(high_logprice_rf_minute.maid)
+
+# Random Forests Predicting Logprice for Dominick's
+
+low_logprice_rf_dominicks <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = low_lagged_dominicks, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+low_lagged_dominicks$exog_logprice_var <- low_lagged_dominicks$seasonal_residual_logprice - predict(low_logprice_rf_dominicks)
+
+medium_logprice_rf_dominicks <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = medium_lagged_dominicks, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+medium_lagged_dominicks$exog_logprice_var <- medium_lagged_dominicks$seasonal_residual_logprice - predict(medium_logprice_rf_dominicks)
+
+high_logprice_rf_dominicks <- randomForest(
+  seasonal_residual_logprice ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = high_lagged_dominicks, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+high_lagged_dominicks$exog_logprice_var <- high_lagged_dominicks$seasonal_residual_logprice - predict(high_logprice_rf_dominicks)
+
+# Random Forests Predicting Logmove
+low_logmove_rf_tropicana <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = low_lagged_tropicana, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+low_lagged_tropicana$exog_logmove_var <- low_lagged_tropicana$seasonal_residual_logmove - predict(low_logmove_rf_tropicana)
+
+
+medium_logmove_rf_tropicana <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = medium_lagged_tropicana, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+medium_lagged_tropicana$exog_logmove_var <- medium_lagged_tropicana$seasonal_residual_logmove - predict(medium_logmove_rf_tropicana)
+
+high_logmove_rf_tropicana <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = high_lagged_tropicana, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+high_lagged_tropicana$exog_logmove_var <- high_lagged_tropicana$seasonal_residual_logmove - predict(high_logmove_rf_tropicana)
+
+
+# Random Forests Predicting Logmove for Minute Maid
+
+low_logmove_rf_minute.maid <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = low_lagged_minute.maid, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+low_lagged_minute.maid$exog_logmove_var <- low_lagged_minute.maid$seasonal_residual_logmove - predict(low_logmove_rf_minute.maid)
+
+
+medium_logmove_rf_minute.maid <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = medium_lagged_minute.maid, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+medium_lagged_minute.maid$exog_logmove_var <- medium_lagged_minute.maid$seasonal_residual_logmove - predict(medium_logmove_rf_minute.maid)
+
+high_logmove_rf_minute.maid <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = high_lagged_minute.maid, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+high_lagged_minute.maid$exog_logmove_var <- high_lagged_minute.maid$seasonal_residual_logmove - predict(high_logmove_rf_minute.maid)
+
+# Random Forests Predicting Logmove for Dominick's
+
+low_logmove_rf_dominicks <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = low_lagged_dominicks, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+low_lagged_dominicks$exog_logmove_var <- low_lagged_dominicks$seasonal_residual_logmove - predict(low_logmove_rf_dominicks)
+
+
+medium_logmove_rf_dominicks <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = medium_lagged_dominicks, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+medium_lagged_dominicks$exog_logmove_var <- medium_lagged_dominicks$seasonal_residual_logmove - predict(medium_logmove_rf_dominicks)
+
+high_logmove_rf_dominicks <- randomForest(
+  seasonal_residual_logmove ~ (. -store -brand -week -logmove - feat -price -logprice -move -leaf -seasonal_residual_logmove - seasonal_residual_logprice - price - move), 
+  data = high_lagged_dominicks, mtry = 5, ntree = 100, sampsize = 500, maxnodes = 100, 
+  keep.forest = TRUE
+)
+high_lagged_dominicks$exog_logmove_var <- high_lagged_dominicks$seasonal_residual_logmove - predict(high_logmove_rf_dominicks)
+
+# Binding Data for Use in Inference
+low_lagged <- rbind(low_lagged_tropicana, low_lagged_minute.maid) %>%
+  rbind(low_lagged_dominicks)
+medium_lagged <- rbind(medium_lagged_tropicana, medium_lagged_minute.maid) %>%
+  rbind(medium_lagged_dominicks)
+high_lagged <- rbind(high_lagged_tropicana, high_lagged_minute.maid) %>%
+  rbind(high_lagged_dominicks)
+
+testols <- lm(exog_logmove_var ~ exog_logprice_var, data = low_lagged_tropicana)
+coef(testols)
+```
+
+``` {r Munging}
+# Munging for Low HHVAL
+exog_variation_low <- low_lagged %>%
+  select(exog_logmove_var, exog_logprice_var, brand, store, 
+         week, feat) %>%
+  pivot_longer(c(exog_logmove_var, exog_logprice_var, feat)) %>%
+  pivot_wider(id_cols = c(store, week, brand), names_from = name, 
+              values_from = value)
+
+exvar_low_tropicana <- exog_variation_low %>%
+  subset(brand == "tropicana") %>%
+  select(-brand)
+exvar_low_minute.maid <- exog_variation_low %>%
+  subset(brand == "minute.maid") %>%
+  select(-brand)
+exvar_low_dominicks <- exog_variation_low %>%
+  subset(brand == "dominicks") %>%
+  select(-brand) %>%
+  rename_with(~(str_c(.x, '_dominicks')), .cols = c(exog_logmove_var:feat))
+
+exvar_low <- exvar_low_tropicana %>%
+  left_join(exvar_low_minute.maid, by = c("store", "week"), suffix = 
+              c("_tropicana", "_minute.maid")) %>%
+  left_join(exvar_low_dominicks, by = c("store", "week"))
+
+# Munging for Medium HHVAL
+exog_variation_medium <- medium_lagged %>%
+  select(exog_logmove_var, exog_logprice_var, brand, store, 
+         week, feat) %>%
+  pivot_longer(c(exog_logmove_var, exog_logprice_var, feat)) %>%
+  pivot_wider(id_cols = c(store, week, brand), names_from = name, 
+              values_from = value)
+
+exvar_medium_tropicana <- exog_variation_medium %>%
+  subset(brand == "tropicana") %>%
+  select(-brand)
+exvar_medium_minute.maid <- exog_variation_medium %>%
+  subset(brand == "minute.maid") %>%
+  select(-brand)
+exvar_medium_dominicks <- exog_variation_medium %>%
+  subset(brand == "dominicks") %>%
+  select(-brand) %>%
+  rename_with(~(str_c(.x, '_dominicks')), .cols = c(exog_logmove_var:feat))
+
+exvar_medium <- exvar_medium_tropicana %>%
+  left_join(exvar_medium_minute.maid, by = c("store", "week"), suffix = 
+              c("_tropicana", "_minute.maid")) %>%
+  left_join(exvar_medium_dominicks, by = c("store", "week"))
+
+# Munging for High HHVAL
+exog_variation_high <- high_lagged %>%
+  select(exog_logmove_var, exog_logprice_var, brand, store, 
+         week, feat) %>%
+  pivot_longer(c(exog_logmove_var, exog_logprice_var, feat)) %>%
+  pivot_wider(id_cols = c(store, week, brand), names_from = name, 
+              values_from = value)
+
+exvar_high_tropicana <- exog_variation_high %>%
+  subset(brand == "tropicana") %>%
+  select(-brand)
+exvar_high_minute.maid <- exog_variation_high %>%
+  subset(brand == "minute.maid") %>%
+  select(-brand)
+exvar_high_dominicks <- exog_variation_high %>%
+  subset(brand == "dominicks") %>%
+  select(-brand) %>%
+  rename_with(~(str_c(.x, '_dominicks')), .cols = c(exog_logmove_var:feat))
+
+exvar_high <- exvar_high_tropicana %>%
+  left_join(exvar_high_minute.maid, by = c("store", "week"), suffix = 
+              c("_tropicana", "_minute.maid")) %>%
+  left_join(exvar_high_dominicks, by = c("store", "week"))
+```
+
+``` {r OLS for Inference}
+# OLS for Inference on Elasticities
+ols_tropicana_low <- lm(
+  exog_logmove_var_tropicana ~ exog_logprice_var_tropicana + feat_tropicana, data = exvar_low
+)
+ols_minute.maid_low <- lm(
+  exog_logmove_var_minute.maid ~ exog_logprice_var_minute.maid, data = exvar_low
+)
+ols_dominicks_low <- lm(
+  exog_logmove_var_dominicks ~ exog_logprice_var_dominicks, data = exvar_low
+)
+
+tropicana_coef_low <- coef(ols_tropicana_low)
+minute.maid_coef_low <- coef(ols_minute.maid_low)
+dominicks_coef_low <- coef(ols_dominicks_low)
+```
+
+``` {r elasticity presentation}
+elasts_low <- c(dominicks_coef_low["exog_logprice_var_dominicks"], dominicks_coef_low["exog_logprice_var_minute.maid"], 
+            dominicks_coef_low["exog_logprice_var_tropicana"], minute.maid_coef_low["exog_logprice_var_dominicks"],
+            minute.maid_coef_low["exog_logprice_var_minute.maid"], minute.maid_coef_low["exog_logprice_var_tropicana"],
+            tropicana_coef_low["exog_logprice_var_dominicks"], tropicana_coef_low["exog_logprice_var_minute.maid"], 
+            tropicana_coef_low["exog_logprice_var_tropicana"])
+
+elasts_matrix_low <- matrix(elasts_low, nrow = 3, ncol = 3)
+colnames(elasts_matrix_low) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elasts_matrix_low) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+
+elasts_matrix_low
+```

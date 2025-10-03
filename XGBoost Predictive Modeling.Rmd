@@ -1,0 +1,62 @@
+---
+title: "HW 5"
+author: "Noah Brandes"
+date: "2024-10-30"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#1) XGBoost Xploration
+```{r load data}
+# a)
+setwd("C:/Users/School/OneDrive/Desktop/ECON 487")
+oj <-  read.csv("oj.csv")
+library(xgboost)
+library(Matrix)
+library(MatrixModels)
+set.seed(720)
+```
+
+```{r xgb modeling}
+# b)
+oj = oj[sample(nrow(oj)),]
+test = oj[1:floor(nrow(oj)*.8), ]  
+train = oj[-(1:floor(nrow(oj)*.8)), ]
+
+trainM <- model.Matrix(logmove ~ feat*brand*log(price) + EDUC*log(price) +
+                       AGE60*log(price) + INCOME*log(price) + ETHNIC + HHLARGE + 
+                       WORKWOM + HVAL150, train)
+# c)
+# i)
+trainXM <- xgb.DMatrix(as.matrix(trainM), label = train$logmove)
+# ii)
+xgb.cv(data = trainXM, nfold = 5, nrounds = 500, early_stopping_rounds = 250, 
+       print_every_n = 50)
+```
+ 
+# iii) 
+The best model was the 28th iteration, for which training RMSE=0.458, and 
+test RMSE=0.579. Test RMSE for the cross-validated LASSO model was minimized at
+0.646. XGBoost has a sizable reduction in unexplained deviance comparatively.
+
+```{r test performance}
+# iv)
+trainXGB <- xgboost(data = trainXM, nrounds = 28)
+
+
+# v)
+testM <- model.Matrix(logmove ~ feat*brand*log(price) + EDUC*log(price) +
+                       AGE60*log(price) + INCOME*log(price) + ETHNIC + HHLARGE + 
+                       WORKWOM + HVAL150, test)
+testXM <- xgb.DMatrix(as.matrix(testM), label = test$logmove)
+
+testResid <- predict(trainXGB, newdata = testXM) - test$logmove
+mean(testResid^2)
+```
+
+Test MSE with nrounds = 28 is 0.329, equivalently RMSE is 0.574. This is 
+slightly lower than RMSE from cross-validation. This model has more predictive
+capability than any of the models we've discussed prior.

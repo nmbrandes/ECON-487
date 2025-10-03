@@ -1,0 +1,224 @@
+---
+title: "HW 3"
+output: html_document
+date: "2024-10-15"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r load data}
+setwd("C:/Users/School/OneDrive/Desktop/ECON 487")
+oj = read.csv("oj.csv")
+library(broom)
+library(ggplot2)
+library(tidyverse)
+library(Matrix)
+library(data.table)
+library(stats)
+set.seed(487)
+```
+
+## 1) HHLARGE and EDUC
+
+```{r large households and educ}
+# a)
+summary(oj$EDUC)
+summary(oj$HHLARGE)
+
+
+# b)
+glmDemo = glm(logmove ~ log(price) + feat*brand*log(price) + AGE60 
+                 + ETHNIC + WORKWOM + HHLARGE + EDUC, data = oj)
+coef(glmDemo)
+# i)
+coef(glmDemo)["HHLARGE"]*(summary(oj$HHLARGE)["3rd Qu."]
+                             -summary(oj$HHLARGE)["Median"])
+# ii)
+coef(glmDemo)["EDUC"]*(summary(oj$EDUC)["3rd Qu."]
+                             -summary(oj$EDUC)["Median"])
+```
+iii) 
+Given that log(quantity) responds more in absolute value to a quartile change
+in EDUC than in HHLARGE, it appears that EDUC is a more important predictor
+of demand.
+
+```{r hhlarge educ cont}
+# c)
+glmDemoAndInt = glm(logmove ~ log(price) + feat*brand*log(price) + AGE60 
+                 + ETHNIC + WORKWOM + HHLARGE*log(price) + EDUC*log(price),
+                 data = oj)
+coef(glmDemoAndInt)
+```
+i)
+log(price):HHLARGE has a coefficient of -5.37, and log(price):EDUC has a 
+coefficient of 3.57.
+
+ii)
+The sign of these values aligns with my intuition. Large households being more
+price sensitive makes sense, because a larger amount of income is being spent on food in those homes. More educated people being less sensitive to price also
+seems intuitive, but I am concerned that this regression excludes income, and 
+that part of income's effect on price elasticity is being included here.
+
+iii)
+The coefficient estimate on EDUC is -1.82, and the estimate on HHLARGE is 2.36.
+These estimates are completely different, in both sign and magnitude, than the
+estimates in 1b.
+
+```{r median v 3rd q comparison}
+# iv)
+coef(glmDemoAndInt)["log(price):HHLARGE"]*(summary(oj$HHLARGE)["3rd Qu."]
+                                           -summary(oj$HHLARGE)["Median"])
+
+coef(glmDemoAndInt)["log(price):EDUC"]*(summary(oj$EDUC)["3rd Qu."]
+                                        -summary(oj$EDUC)["Median"])
+```
+EDUC corresponds to a larger absolute shift in price elasticity than HHLARGE 
+when exposed to a shift from the median to quartile 3. This implies EDUC is more important than HHLARGE to price sensitivity.
+
+
+```{r log price summary}
+summary(log(oj$price))
+```
+
+d)
+Once we include interaction terms for HHLARGE and EDUC with log(price), the 
+coefficient estimates for HHLARGE and EDUC represent the effects of these 
+demographics when log(price) is equal to 0. The first quartile of log(price) is
+0.5822, by which point EDUC has a positive effect on quantity demanded. The
+intercept term for EDUC is misleading and not meaningful for this reason.
+
+## 2) Intertemporal Substitution
+
+``` {r making a new dataframe}
+# a)
+df1 = oj
+df1$week = df1$week+1 
+df2 = merge(oj, df1, by=c("brand", "store", "week")) 
+df2 = rename(df2, prevWeekPrice = price.y)
+df2 = rename(df2, prevWeekLogmove = logmove.y)
+df2 = rename(df2, price = price.x)
+df2 = rename(df2, logmove = logmove.x)
+
+# b)
+laggedLM = lm(logmove ~ log(price) + log(prevWeekPrice), data = df2)
+coef(laggedLM)
+```
+c)
+The positive coefficient on the log of last week's price implies to me that 
+consumers respond to a drop in prices. This makes sales more attractive because
+it implies that customers will respond to them. Maybe it is a viable strategy 
+to have slightly inflated prices and periodically have sales that drop to the 
+profit-maximizing price.
+
+# 3) 5-Fold Cross Validation
+
+```{r cross validation}
+# a)
+df2Shuf = df2[sample(nrow(df2)),]
+k=5
+
+part_size = floor(nrow(df2) / k)
+testSets = vector("list", k)
+
+
+for (i in 1:(k - 1)) {
+  testSets[[i]] = df2Shuf[1:part_size, ]  
+  df2Shuf = df2Shuf[-(1:part_size), ]  
+}
+testSets[[k]] = df2Shuf
+
+# b)
+trainingSets = vector("list", k)
+
+for (i in 1:k) {
+  trainingSets[[i]] = do.call(rbind, testSets[-i])
+}
+
+# c)
+fullLM = lm(logmove ~ log(price) + feat.x + brand*log(price) + prevWeekPrice +
+            AGE60.x + ETHNIC.x + WORKWOM.x + HHLARGE.x*log(price) 
+            + EDUC.x*log(price), data = df2)
+
+
+testMSE = numeric(k)
+trainedMSE = numeric(k)
+
+
+for (i in 1:k) {
+  model <- update(fullLM, data = trainingSets[[i]])  
+  
+  logmove_hat_trained = predict(model, newdata = trainingSets[[i]])
+  logmove_hat_test = predict(model, newdata = testSets[[i]])
+  
+  trainedResid = trainingSets[[i]]$logmove - logmove_hat_trained
+  testResid = testSets[[i]]$logmove - logmove_hat_test
+  
+  trainedMSE[i] = mean(trainedResid^2)
+  testMSE[i] = mean(testResid^2)
+}
+mean(trainedMSE)
+mean(testMSE)
+```
+
+# 4) Seasonality
+
+```{r sales by time}
+# a)
+ggplot(df2, aes(week, logmove)) + geom_point(alpha=.3)
+```
+# i.
+It looks like there is some sort of oscillating relationship. It seems likely 
+that in warmer times of year, sales are increased, and the week definitely has
+some correlation with heat and other relevant environmental factors. I think
+logmove probably does depend on the week, but its unclear in the graph.
+
+#ii.
+I feel the relationship maybe sinusoidal or similar when week is tracked 
+continuously. If we changed the week variable to be week of the year instead 
+(or df2$week = df2\$week %% 52), it would probably fit some polynomial function.
+
+```{r nonparametric methods}
+# b)
+loess(logmove ~ week, data = df2, span = 0.5)
+
+# c)
+np5 = loess(logmove ~ week, data = df2, span = 0.05)
+np15 = loess(logmove ~ week, data = df2, span = 0.15)
+np30 = loess(logmove ~ week, data = df2, span = 0.30)
+
+# d)
+df2$np5fitMoved = predict(np5)
+ggplot(df2, aes(x=week, y=logmove)) + geom_point(color="purple", alpha=0.2) +
+  geom_line(aes(y=np5fitMoved), color="yellow", size=1) +
+  labs(title="Non-Parametric Regression with Span 0.05")
+
+df2$np15fitMoved = predict(np15)
+ggplot(df2, aes(x=week, y=logmove)) + geom_point(color="purple", alpha=0.2) +
+  geom_line(aes(y=np15fitMoved), color="yellow", size=1) +
+  labs(title="Non-Parametric Regression with Span 0.15")
+
+df2$np30fitMoved = predict(np30)
+ggplot(df2, aes(x=week, y=logmove)) + geom_point(color="purple", alpha=0.2) +
+  geom_line(aes(y=np30fitMoved), color="yellow", size=1) +
+  labs(title="Non-Parametric Regression with Span 0.3")
+```
+
+d)
+The non-parametric prediction fits the data better when the span is smaller, 
+but it appears that the data may be over-fit. When the span is larger, the line smooths out.
+
+```{r Seasonality Controls}
+# e)
+seasons = lm(np15$residuals ~ log(price)*brand + log(price)*feat.x, data=df2)
+noSeasons = lm(logmove ~ log(price)*brand + log(price)*feat.x, data=df2)
+coef(seasons)
+coef(noSeasons)
+```
+
+The price elasticity appears to be smaller when considering seasons in the 
+regression. The coefficients change somewhat in magnitude, but not by a ton,
+implying that seasonality likely covaries with these variables in a way that
+was causing our regression to be biased. I trust the model that considers 
+seasonality more, and would give more credence to its predicted elasticity.

@@ -1,0 +1,151 @@
+---
+title: "HW 7"
+author: "Noah Brandes"
+date: "2024-11-13"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Double Machine Learning
+
+```{r load data}
+setwd("C:/Users/School/OneDrive/Desktop/ECON 487")
+oj1 <-  read.csv("oj.csv")
+library('ggplot2')
+library('randomForest')
+library('data.table')
+library('dplyr')
+library('tidyr')
+set.seed(487)
+```
+
+```{r lagged variables}
+# Mutating Observations for Week-Store Pairs
+oj2 <- arrange(oj1, week)
+oj2 <- mutate(oj2, priceDom = 0)
+oj2 <- mutate(oj2, priceMM = 0)
+oj2 <- mutate(oj2, logmoveDom = 0)
+oj2 <- mutate(oj2, logmoveMM = 0)
+oj2 <- mutate(oj2, featDom = 0)
+oj2 <- mutate(oj2, featMM = 0)
+
+for (i in 1:(nrow(oj1)/3)) {
+  oj2$priceMM[3*i-2] = oj2$price[3*i-1]
+  oj2$logmoveMM[3*i-2] = oj2$logmove[3*i-1]
+  oj2$featMM[3*i-2] = oj2$feat[3*i-1]
+  oj2$priceDom[3*i-2] = oj2$price[3*i]
+  oj2$logmoveDom[3*i-2] = oj2$logmove[3*i]
+  oj2$featDom[3*i-2] = oj2$feat[3*i]
+}
+rows <- (1:(nrow(oj1)/3))*3-2
+oj2 <- oj2[rows, ]
+oj2 <- rename(oj2, priceTrop = price)
+oj2 <- rename(oj2, logmoveTrop = logmove)
+oj2 <- rename(oj2, featTrop = feat)
+oj1 <- oj2
+
+# Controlling for Seasonality
+np15tropLogmove = loess(logmoveTrop ~ week, data = oj1, span = 0.15)
+oj1$tropSRlogmove <- oj1$logmoveTrop - predict(np15tropLogmove)
+np15tropPrice = loess(log(priceTrop) ~ week, data = oj1, span = 0.15)
+oj1$tropSRprice <- log(oj1$priceTrop) - predict(np15tropPrice)
+
+np15mmLogmove = loess(logmoveMM ~ week, data = oj1, span = 0.15)
+oj1$mmSRlogmove <- oj1$logmoveMM - predict(np15mmLogmove)
+np15mmPrice = loess(log(priceMM) ~ week, data = oj1, span = 0.15)
+oj1$mmSRprice <- log(oj1$priceMM) - predict(np15mmPrice)
+
+np15domLogmove = loess(logmoveDom ~ week, data = oj1, span = 0.15)
+oj1$domSRlogmove <- oj1$logmoveDom - predict(np15domLogmove) 
+np15domPrice = loess(log(priceDom) ~ week, data = oj1, span = 0.15)
+oj1$domSRprice <- log(oj1$priceDom) - predict(np15domPrice)
+
+# Adding Lagged Variables
+```
+
+``` {r cont}
+
+# Random Forests Predicting Price
+oj1 <- oj1 %>% drop_na(tropSRprice,  mmSRprice,
+                     domSRprice, tropSRlogmove, mmSRlogmove,
+                     domSRlogmove)
+
+
+tropPriceRF <- randomForest(
+  tropSRprice ~ AGE60 + EDUC + 
+  ETHNIC + INCOME + HHLARGE + WORKWOM + HVAL150, data = oj1, mtry = 5, ntree = 100, sampsize = 500, 
+  maxnodes = 100, keep.forest = TRUE
+)
+oj1$tropPriceVar <- oj1$tropSRprice - predict(tropPriceRF)
+
+mmPriceRF <- randomForest(
+  mmSRprice ~ AGE60 + EDUC + 
+  ETHNIC + INCOME + HHLARGE + WORKWOM + HVAL150, data = oj1, mtry = 5, ntree = 100, sampsize = 500, 
+  maxnodes = 100, keep.forest = TRUE
+)
+oj1$mmPriceVar <- oj1$mmSRprice - predict(mmPriceRF)
+
+domPriceRF <- randomForest(
+  domSRprice ~ AGE60 + EDUC + 
+  ETHNIC + INCOME + HHLARGE + WORKWOM + HVAL150, data = oj1, mtry = 5, ntree = 100, sampsize = 500, 
+  maxnodes = 100, keep.forest = TRUE
+)
+oj1$domPriceVar <- oj1$domSRprice - predict(domPriceRF)
+
+# Random Forest Predicting Logmove
+tropLogmoveRF <- randomForest(
+  tropSRlogmove ~ AGE60 + EDUC + 
+  ETHNIC + INCOME + HHLARGE + WORKWOM + HVAL150, data = oj1, mtry = 5, ntree = 100, sampsize = 500, 
+  maxnodes = 100, keep.forest = TRUE
+)
+oj1$tropLogmoveVar <- oj1$tropSRlogmove - predict(tropLogmoveRF)
+
+mmLogmoveRF <- randomForest(
+  mmSRlogmove ~ AGE60 + EDUC + 
+  ETHNIC + INCOME + HHLARGE + WORKWOM + HVAL150, data = oj1, mtry = 5, ntree = 100, sampsize = 500, 
+  maxnodes = 100, keep.forest = TRUE
+)
+oj1$mmLogmoveVar <- oj1$mmSRlogmove - predict(mmLogmoveRF)
+
+domLogmoveRF <- randomForest(
+  domSRlogmove ~ AGE60 + EDUC + 
+  ETHNIC + INCOME + HHLARGE + WORKWOM + HVAL150, data = oj1, mtry = 5, ntree = 100, sampsize = 500, 
+  maxnodes = 100, keep.forest = TRUE
+)
+oj1$domLogmoveVar <- oj1$domSRlogmove - predict(domLogmoveRF)
+
+# OLS for Own Price Elasticities
+tropOwn <- lm(tropLogmoveVar ~ tropPriceVar + featTrop, data = oj1)
+mmOwn <- lm(mmLogmoveVar ~ mmPriceVar + featMM, data = oj1)
+domOwn <- lm(domLogmoveVar ~ domPriceVar + featDom, data = oj1)
+coef(tropOwn)
+coef(mmOwn)
+coef(domOwn)
+
+# OLS for Cross Price Elasticities
+trop <- lm(tropLogmoveVar ~ tropPriceVar + mmPriceVar + domPriceVar + 
+           featTrop + featMM + featDom, data = oj1)
+mm <- lm(mmLogmoveVar ~ tropPriceVar + mmPriceVar + domPriceVar + featTrop +
+         featMM + featDom, data = oj1)
+dom <- lm(domLogmoveVar ~ tropPriceVar + mmPriceVar + domPriceVar + featTrop +
+           featMM + featDom, data = oj1)
+
+domCoef <- coef(dom)
+mmCoef <- coef(mm)
+tropCoef <- coef(trop)
+
+elasts <- c(domCoef["domPriceVar"], domCoef["mmPriceVar"], 
+            domCoef["tropPriceVar"], mmCoef["domPriceVar"],
+            mmCoef["mmPriceVar"], mmCoef["tropPriceVar"],
+            tropCoef["domPriceVar"], tropCoef["mmPriceVar"], 
+            tropCoef["tropPriceVar"])
+
+elastsMatrix <- matrix(elasts, nrow = 3, ncol = 3)
+colnames(elastsMatrix) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elastsMatrix) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+
+elastsMatrix
+```

@@ -1,0 +1,206 @@
+---
+title: "ECON 487 HW 2"
+output: html_document
+date: "2024-10-09"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 2) Loading Data
+
+```{r set working directory}
+setwd("C:/Users/School/OneDrive/Desktop/ECON 487")
+```
+
+## 3) Read in the Data
+
+```{r read data}
+oj = read.csv("oj.csv")
+```
+
+## 4) Visualizing Price
+
+```{r box plots}
+library(ggplot2)
+# a)
+ggplot(oj, aes(price)) + geom_boxplot()
+
+# b)
+ggplot(oj, aes(log(price))) + geom_boxplot()
+
+# c)
+ggplot(oj, aes(factor(brand), price)) + geom_boxplot(aes(fill=brand))
+
+# d)
+ggplot(oj, aes(factor(brand), log(price))) + geom_boxplot(aes(fill=brand))
+```
+
+e)
+The box plots show the distribution of price and where each quartile lies within that distribution. Separation by brand makes it easy to see relative prices, as well as the differing distributions for each brand. By taking the log of price it becomes easier to tell what the distribution looks like in relative terms, but harder to tell in absolute terms. I find the non-log price plots to be more intuitively interpretable.
+
+## 5) Visualizing the Price-Quantity Relationship
+
+```{r dot plot}
+# a)
+ggplot(oj, aes(logmove, log(price))) + geom_point(aes(color=factor(brand)), 
+                                                  alpha=.3)
+```
+
+This plot shows an inverse relationship between the log of price and the log of quantity. It also appears that different brands respond to prices differently. For example, it appears that Dominick's orange juice has more elastic demand than Tropicana. 
+
+## 6) Estimating the Relationship
+
+``` {r log price reg}
+# a)
+glmPrice = glm(logmove ~ log(price), data = oj)
+summary(glmPrice)
+```
+
+For a log quantity-log price regression, the coefficient on log(price) 
+represents the price elasticity of demand. For the entire dataset, this appears to be -1.601. This implies that a 10% increase in price will correspond to a 16% decrease in quantity sold, which aligns with my intuition. Log(price) only 
+appears to explain about 21% of the variation in log(move), which I believe is
+a pretty good fit.
+
+```{r log price and brand no interaction reg}
+# b)
+glmSimpleBrand = glm(logmove ~ log(price) + brand, data = oj)
+summary(glmSimpleBrand)
+```
+
+Now that brand has been added to the regression, it appears that orange juice
+is much more elastic than was previously estimated. The model also shows that
+Minute Maid and Tropicana brand are both notably more expensive than Dominick's. We can interpret the brand coefficients as approximately representing the percentage difference in quantity moved between the name brands and Dominick's at the same price point. For example, the model infers that if Dominick's and Minute Maid orange juice had the same price, Minute Maid would move 87% more than Dominick's.
+
+```{r log price and brand reg with interaction reg}
+# c)
+glmBrandElasts = glm(logmove ~ log(price) + brand*log(price), data = oj)
+summary(glmBrandElasts)
+```
+
+This regression estimates the following price elasticities: -3.38 for 
+Dominick's, -3.32 for Minute Maid, and -2.71 for Tropicana. This shows that the
+elasticity of Tropicana is much lower than that of Dominick's, and that Minute 
+Maid is somewhat less elastic that Dominick's. This makes sense, as I would 
+expect that lower quality brands would be more sensitive to price changes.
+
+## 7) Impact of Featuring
+
+```{r price and featured rates}
+# a)
+library(dplyr)
+by_brand = oj %>% group_by(brand)
+by_brand %>% summarize(price = mean(price), featured = mean(feat))
+```
+
+```{r impact of featured regs}
+# b)
+glmNoInt = glm(logmove ~ log(price) + feat, data = oj)
+
+# c)
+glmPriceIntFeat = glm(logmove ~ log(price) + feat + feat*log(price), data = oj)
+
+# d)
+glmBrandInts = glm(logmove ~ feat*brand*log(price), 
+                   data = oj)
+summary(glmBrandInts)
+```
+
+The final model finds the following brand-level elasticities: -2.90 for 
+Dominick's, -2.37 for Minute Maid, and -2.29 for Tropicana
+
+```{r impact of featured with controls reg}
+# e) 
+glmBrandIntsSomeDemo = glm(logmove ~ log(price) + feat*brand*log(price) + AGE60 
+                           + ETHNIC + WORKWOM, data = oj)
+summary(glmBrandIntsSomeDemo)
+```
+
+This model finds the following brand-level elasticities: -2.95 for Dominick's,
+-2.44 for Minute Maid, and -2.37 for Tropicana.
+
+## 8) Analysis
+
+a)
+In each model I find that Dominick's orange juice is more elastic than Minute
+Maid and Tropicana, and that Tropicana is the most inelastic brand included.
+
+b)
+The average prices of each brand reflect their elasticities. As expected, the
+most inelastic brand, Tropicana, had the highest average price, and the most elastic
+brand, Dominick's had the lowest average price.
+
+c)
+As seen previously, Dominick's has an average price of \$1.74, Minute Maid has
+an average price of \$2.24, and Tropicana has an average price of \$2.87. Using
+the inverse elasticity rule we can solve for the marginal cost of production for each brand. For Dominick's, I find \$1.15, for Minute Maid, \$1.32, and for Tropicana, \$1.66. The marginal costs vary less than I would have expected, it
+is surprising that Tropicana costs more than a dollar more than Dominick's while the marginal cost appears to be only about \$0.51 higher.
+
+## 9) Demographics and Demand
+
+```{r impact from featured by brand with demo control reg}
+# a)
+glmAllDemo = glm(logmove ~ log(price) + feat*brand*log(price) + AGE60 
+                 + ETHNIC + WORKWOM, data = oj)
+summary(glmAllDemo)
+```
+
+This yields an elasticity of -2.95 for Dominick's, -2.44 for Minute Maid, and
+-2.37 for Tropicana.
+
+```{r coefficients}
+# b)
+summary(glmAllDemo)$coefficients
+```
+
+It appears that every demographic measurement included has a significant effect on demand.
+
+```{r predicting logmove}
+# c)
+logmove_hat_noDemo = predict(glmBrandInts, newdata = oj)
+logmove_hat_demo = predict(glmAllDemo, newdata = oj)
+
+fair_R2_noDemo = cor.test(logmove_hat_noDemo, oj$logmove)$estimate^2
+fair_R2_demo = cor.test(logmove_hat_demo, oj$logmove)$estimate^2
+```
+
+I find a fair $R^2$ of 0.527 without demographic controls and a fair $R^2$ of
+0.55 with demographic controls. This means that the model with demographic
+features is explaining an additional 2.3% of the variation in price.
+
+```{r trained and test}
+# d) i)
+models <- list(glmPrice, glmSimpleBrand, glmBrandElasts, glmBrandElasts, 
+               glmPriceIntFeat, glmBrandInts, glmBrandIntsSomeDemo, glmAllDemo)
+
+sample <- sample.int(n = nrow(oj), size = floor(0.8*nrow(oj)), replace = F)
+oj_train = oj[sample, ]
+oj_test = oj[-sample, ]
+
+testMSE = list()
+trainedMSE = list()
+
+for (i in 1:length(models)) {
+  # ii)
+  model <- update(models[i][[1]], data = oj_train)
+  
+  logmove_hat_trained = predict(model, newdata = oj_train)
+  logmove_hat_test = predict(model, newdata = oj_test)
+  
+  testResid = oj_test$logmove - logmove_hat_test
+  trainedResid = oj_train$logmove - logmove_hat_trained
+  
+  # iii)
+  testMSE[i] = cumsum(testResid^2)[length(testResid)] / length(testResid)
+  l = length(trainedResid)
+  trainedMSE[i] = cumsum(trainedResid^2)[l] / l
+}
+
+trainedMSE
+```
+
+The test mean squared error value is minimized for model 8, which is the model 
+that incorporates all demographics. This implies that this model fits the data
+best without overfitting it.
+

@@ -1,0 +1,406 @@
+---
+title: "HW 4"
+author: "Noah Brandes"
+date: "2024-10-23"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r load data}
+setwd("C:/Users/School/OneDrive/Desktop/ECON 487")
+oj <-  read.csv("oj.csv")
+library(Matrix)
+library(MatrixModels)
+library(dplyr)
+library(rpart)
+library(maptree)
+set.seed(720)
+```
+
+```{r adding lagged prices}
+weekLag <- oj
+weekLag$week <- weekLag$week+1 
+oj <- mutate(oj, weekLag$price, weekLag$logmove, weekLag$feat)
+oj <- rename(oj, prevWeekPrice = "weekLag$price")
+oj <- rename(oj, prevWeekLogmove = "weekLag$logmove")
+oj <- rename(oj, prevWeekfeat = "weekLag$feat")
+```
+
+## 1) LASSO
+
+```{r lasso}
+# a)
+library(glmnet)
+
+# b)
+pred <- oj$logmove
+param <- subset(oj, select=-logmove)
+
+p <- model.Matrix(pred ~ log(price) + log(prevWeekPrice) + 
+                  feat*brand*log(price) + EDUC*brand*log(price) +
+                  AGE60*log(price) + INCOME*log(price) + ETHNIC + HHLARGE + 
+                  WORKWOM + HVAL150, param)
+lassoV1 <- glmnet(p, pred, alpha = 1)
+cvLassoV1 <- cv.glmnet(p, pred, alpha = 1)
+
+# c)
+plot(lassoV1)
+plot(cvLassoV1)
+coef(cvLassoV1, s=cvLassoV1$lambda.min)
+```
+
+The cross validated LASSO model eliminates the interaction between log(price) 
+and minute maid, the interaction of log(price) and income, and the interaction 
+of minute maid and educ. 
+
+There are 1200 observations per feature. The sample size is large enough that
+I would be surprised if sampling error led to overfitting.
+
+```{r lasso mse}
+# d)
+noCvMse <- (1-lassoV1$dev.ratio)*lassoV1$nulldev/nrow(oj)
+noCvMse ## MSE for the LASSO fit without cross validation
+cvLassoV1$cvm ## test MSE for the LASSO fit with cross validation
+mean(cvLassoV1$cvm)-mean(noCvMse)
+```
+
+The average test MSE in the cross validated model was 0.00061 higher than the
+average MSE in the non-cross validated model.
+
+# e)
+It is very difficult to intuitively distinguish what the level of complexity
+should be for a model, and LASSO provides an empirical method to identify the 
+features that are most relevant for prediction.
+
+# i)
+I used my intuition as an economist to identify the variables and interaction
+terms that I believe are likely to be meaningful in predicting sales.
+
+# 2) OLS with Selected Features
+
+```{r ols with selected variables}
+olsV1 <- lm(logmove ~ log(price) + log(prevWeekPrice) + feat*brand*log(price) + 
+            brand*log(price) + EDUC*log(price) + AGE60*log(price) + INCOME + 
+            ETHNIC + HHLARGE + WORKWOM + HVAL150, data = oj)
+coef(summary(olsV1))
+```
+
+# a)
+```{r elasticity calc}
+# i)
+coef(olsV1)["log(price)"] + coef(olsV1)["log(price):EDUC"]*mean(oj$EDUC) + 
+  coef(olsV1)["log(price):AGE60"]*mean(oj$AGE60)
+
+# ii)
+coef(olsV1)["log(price)"] + coef(olsV1)["log(price):EDUC"]*mean(oj$EDUC) + 
+  coef(olsV1)["log(price):AGE60"]*mean(oj$AGE60) + 
+  coef(olsV1)["log(price):brandtropicana"]
+
+# iii)
+coef(olsV1)["log(price)"] + coef(olsV1)["log(price):EDUC"]*mean(oj$EDUC) + 
+  coef(olsV1)["log(price):AGE60"]*mean(oj$AGE60) + 
+  coef(olsV1)["log(price):brandtropicana"] + coef(olsV1)["log(price):feat"] +
+  coef(olsV1)["log(price):feat:brandtropicana"]
+mean(oj$AGE60)
+```
+# i)
+As lagged price was not interacted with current period price, lagged price only
+affects log move this period. The estimated elasticity is -2.90, assuming it is
+not featured and that EDUC and AGE60 are at their average values.
+
+# ii)
+Under the same assumptions, Tropicana has an estimated elasticity of -2.27.
+
+# iii)
+Under the same assumptions, Tropicana has an estimated elasticity of -3.58 when
+it is featured.
+
+# iv)
+$\beta_{log(price)}=-4.39 \pm 1.96*0.07$
+$0.225\beta_{log(price):EDUC}= 0.225(4.59 \pm 1.96*0.12)$
+$0.173\beta_{log(price):AGE60}= 0.173(2.63 \pm 1.96*0.22)$
+$\beta_{log(price):brandtropicana}=0.63 \pm 1.96*0.05$
+$\beta_{log(price)}+0.225\beta_{log(price):EDUC}+0.173\beta_{log(price):AGE60}+\beta_{log(price):brandtropicana}=-2.27  \pm 1.96*0.19$
+$-2.27 \pm 0.37=[-2.64, -1.90]$
+
+# b)
+Dominick's has the most elastic demand.
+
+# i)
+Yes, products with inelastic demand will have higher markups above cost than 
+those with elastic demand, because raising the pricecauses sales quantity to 
+decrease by less.
+
+# 3)
+
+``` {r cross price elasticity}
+# a)
+oj2 <- arrange(oj, week)
+oj2 <- mutate(oj2, priceDom = 0)
+oj2 <- mutate(oj2, priceMM = 0)
+oj2 <- mutate(oj2, logmoveDom = 0)
+oj2 <- mutate(oj2, logmoveMM = 0)
+oj2 <- mutate(oj2, featDom = 0)
+oj2 <- mutate(oj2, featMM = 0)
+
+for (i in 1:(nrow(oj)/3)) {
+  oj2$priceMM[3*i-2] = oj2$price[3*i-1]
+  oj2$logmoveMM[3*i-2] = oj2$logmove[3*i-1]
+  oj2$featMM[3*i-2] = oj2$feat[3*i-1]
+  oj2$priceDom[3*i-2] = oj2$price[3*i]
+  oj2$logmoveDom[3*i-2] = oj2$logmove[3*i]
+  oj2$featDom[3*i-2] = oj2$feat[3*i]
+}
+rows <- (1:(nrow(oj)/3))*3-2
+oj2 <- oj2[rows, ]
+oj2 <- rename(oj2, priceTrop = price)
+oj2 <- rename(oj2, logmoveTrop = logmove)
+oj2 <- rename(oj2, featTrop = feat)
+
+domLM <- lm(logmoveDom ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+            INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150,
+            data = oj2)
+mmLM <- lm(logmoveMM ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+           INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150,
+           data = oj2)
+tropLM <- lm(logmoveTrop ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+             INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150,
+             data = oj2)
+cd <- coef(domLM)
+cm <- coef(mmLM)
+ct <- coef(tropLM)
+
+e <- c(cd["log(priceDom)"], cd["log(priceMM)"], cd["log(priceTrop)"],
+       cm["log(priceDom)"], cm["log(priceMM)"], cm["log(priceTrop)"],
+       ct["log(priceDom)"], ct["log(priceMM)"], ct["log(priceTrop)"])
+
+elasticities = matrix(e, nrow = 3, ncol = 3)
+
+# b)
+domLMwF <- lm(logmoveDom ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+              INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+              featDom + featMM + featTrop, data = oj2)
+mmLMwF <- lm(logmoveMM ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+             INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+             featDom + featMM + featTrop, data = oj2)
+tropLMwF <- lm(logmoveTrop ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+               INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+               featDom + featMM + featTrop, data = oj2)
+
+cdwf <- coef(domLMwF)
+cmwf <- coef(mmLMwF)
+ctwf <- coef(tropLMwF)
+
+ewf <- c(cdwf["log(priceDom)"], cdwf["log(priceMM)"], cdwf["log(priceTrop)"],
+         cmwf["log(priceDom)"], cmwf["log(priceMM)"], cmwf["log(priceTrop)"],
+         ctwf["log(priceDom)"], ctwf["log(priceMM)"], ctwf["log(priceTrop)"])
+
+elasticitiesWithFeat <- matrix(ewf, nrow = 3, ncol = 3)
+colnames(elasticitiesWithFeat) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elasticitiesWithFeat) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+
+elasticities
+elasticitiesWithFeat
+
+cdwf
+ctwf
+```
+
+# i)
+When controls for each brand being featured were added, the estimates for
+elasticity got smaller.
+
+# ii)
+When Minute Maid is featured and lowers its price, sales for Dominick's drop
+more than sales for Tropicana. While Tropicana responds more to Minute Maid
+being on feature, it responds significantly less to the price of Minute Maid.
+
+# c)
+Minute Maid and Dominick's are the most competitive with each other.
+
+#i)
+Their cross price elasticities are larger with each other than either have with
+Tropicana. This means that their sales respond more to price changes by the 
+other than to price changes by Tropicana, and thus that they are more 
+competitive with each other.
+
+#ii)
+I expect that these two products' prices have more correlation with each others'
+prices than they have with Tropicana's prices. This is because when one lowers
+its price, the other's product becomes more elastic and the optimal markup will
+become smaller. So, I expect them to raise and lower their prices together.
+
+# 4) Weighting Prices by Sales
+```{r sales weighted prices}
+oj2 <- mutate(oj2, moveDom = exp(logmoveDom))
+oj2 <- mutate(oj2, moveMM = exp(logmoveMM))
+oj2 <- mutate(oj2, moveTrop = exp(logmoveTrop))
+oj2 <- mutate(oj2, weightedMean = (moveDom*priceDom + moveMM*priceMM +
+             moveTrop*priceTrop) / (moveDom + moveMM + moveTrop))
+```
+
+# 5) Regression Tree
+
+``` {r regression tree}
+# b)
+dataToPass <- oj2[, c("weightedMean", "AGE60", "EDUC", "ETHNIC", "INCOME",  
+                  "HHLARGE", "WORKWOM", "HVAL150", "SSTRDIST", "SSTRVOL", 
+                  "CPDIST5", "CPWVOL5")]
+
+# c)
+fit1 <- rpart(as.formula(weightedMean ~ .), data=dataToPass, method="anova",
+             cp=0.007)
+
+fit2 <- rpart(as.formula(weightedMean ~ .), data=dataToPass, method="anova",
+             cp=0.002)
+
+fit3 <- rpart(as.formula(weightedMean ~ .), data=dataToPass, method="anova",
+             cp=0.0007)
+
+draw.tree(fit1)
+draw.tree(fit2)
+draw.tree(fit3)
+``` 
+# d)
+Fit 1 shows that the best way to explain sales weighted price is to group stores
+into HVAL150 < 0.1526, 0.1526 < HVAL150 < 0.7096, and HVAL150 > 0.7096
+
+```{r leaf assignment}
+# i)
+oj$leaf <- fit1$where
+oj2$leaf <- fit1$where
+```
+
+# 6) Using Leaves in Regression
+
+```{r lm with leaves}
+# a)
+ojHVALlow <- subset(oj, leaf == 2)
+ojHVALmid <- subset(oj, leaf == 4)
+ojHVALbig <- subset(oj, leaf == 5)
+HVALlowLM <- glm(logmove ~ log(price) * brand * feat, data = ojHVALlow)
+HVALmidLM <- glm(logmove ~ log(price) * brand * feat, data = ojHVALmid)
+HVALbigLM <- glm(logmove ~ log(price) * brand * feat, data = ojHVALbig)
+cLow <- coef(HVALlowLM)
+cMid <- coef(HVALmidLM)
+cBig <- coef(HVALbigLM)
+
+elasts <- matrix(c(cLow["log(price)"], 
+                   cLow["log(price)"] + cLow["log(price):brandminute.maid"], 
+                   cLow["log(price)"] + cLow["log(price):brandtropicana"], 
+                   cMid["log(price)"],  
+                   cMid["log(price)"] + cMid["log(price):brandminute.maid"], 
+                   cMid["log(price)"] + cMid["log(price):brandtropicana"], 
+                   cLow["log(price)"], 
+                   cLow["log(price)"] + cLow["log(price):brandminute.maid"], 
+                   cLow["log(price)"] + cLow["log(price):brandtropicana"]), 
+                   ncol = 3, byrow = TRUE)
+colnames(elasts) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elasts) <- c('HVAL Low', 'HVAL Mid', 'HVAL Big')
+
+elasts
+```
+
+``` {r cross price elasticities within leaves}
+# b)
+oj2HVALlow <- subset(oj2, leaf == 2)
+oj2HVALmid <- subset(oj2, leaf == 4)
+oj2HVALbig <- subset(oj2, leaf == 5)
+
+domLowHval <- lm(logmoveDom ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                 INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                 featDom + featMM + featTrop, data = oj2HVALlow)
+mmLowHval <- lm(logmoveMM ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                featDom + featMM + featTrop, data = oj2HVALlow)
+tropLowHval <- lm(logmoveTrop ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                  INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                  featDom + featMM + featTrop, data = oj2HVALlow)
+
+domMidHval <- lm(logmoveDom ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                 INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                 featDom + featMM + featTrop, data = oj2HVALmid)
+mmMidHval <- lm(logmoveMM ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                featDom + featMM + featTrop, data = oj2HVALmid)
+tropMidHval <- lm(logmoveTrop ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                  INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                  featDom + featMM + featTrop, data = oj2HVALmid)
+
+domBigHval <- lm(logmoveDom ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                 INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                 featDom + featMM + featTrop, data = oj2HVALbig)
+mmBigHval <- lm(logmoveMM ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                featDom + featMM + featTrop, data = oj2HVALbig)
+tropBigHval <- lm(logmoveTrop ~ log(priceDom) + log(priceMM) + log(priceTrop) + 
+                  INCOME + EDUC + AGE60 + ETHNIC + HHLARGE + WORKWOM + HVAL150 +
+                  featDom + featMM + featTrop, data = oj2HVALbig)
+
+dl <- coef(domLowHval) # Dominick's Low Coefs
+ml <- coef(mmLowHval) # Minute Maid Low
+tl <- coef(tropLowHval) # Tropicana Low
+
+dm <- coef(domMidHval) # Mid Leaf Regression Coefs
+mm <- coef(mmMidHval)
+tm <- coef(tropMidHval)
+
+db <- coef(domBigHval) # Big Leaf Regression Coefs
+mb <- coef(mmBigHval)
+tb <- coef(tropBigHval)
+
+lowPE <- c(dl["log(priceDom)"], dl["log(priceMM)"], dl["log(priceTrop)"],
+           ml["log(priceDom)"], ml["log(priceMM)"], ml["log(priceTrop)"],
+           tl["log(priceDom)"], tl["log(priceMM)"], tl["log(priceTrop)"])
+elastsLowHVAL <- matrix(lowPE, nrow = 3, ncol = 3)
+colnames(elastsLowHVAL) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elastsLowHVAL) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+
+midPE <- c(dm["log(priceDom)"], dm["log(priceMM)"], dm["log(priceTrop)"],
+           mm["log(priceDom)"], mm["log(priceMM)"], mm["log(priceTrop)"],
+           tm["log(priceDom)"], tm["log(priceMM)"], tm["log(priceTrop)"])
+elastsMidHVAL <- matrix(midPE, nrow = 3, ncol = 3)
+colnames(elastsMidHVAL) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elastsMidHVAL) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+
+bigPE <- c(db["log(priceDom)"], db["log(priceMM)"], db["log(priceTrop)"],
+           mb["log(priceDom)"], mb["log(priceMM)"], mb["log(priceTrop)"],
+           tb["log(priceDom)"], tb["log(priceMM)"], tb["log(priceTrop)"])
+elastsBigHVAL <- matrix(bigPE, nrow = 3, ncol = 3)
+colnames(elastsBigHVAL) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+rownames(elastsBigHVAL) <- c('Dominicks', 'Minute Maid', 'Tropicana')
+
+elastsLowHVAL
+elastsMidHVAL
+elastsBigHVAL
+```
+
+# c)
+Both Tropicana and Minute Maid unsurprisingly are progressively more inelastic
+in the higher HVAL leaves, but I am a bit surprised that the high HVAL leaf has
+more elastic demand for Dominick's than the medium HVAL leaf. Cross-price 
+elasticities overall appear smaller in the high HVAL leaf.
+
+# 7) Differences in Pricing
+
+# a)
+In the low HVAL leaf, where own-price elasticities are highest, the markup
+should be relatively lower than in the other leaves.
+
+# b)
+Cross-price elasticities are mostly higher in the low and medium HVAL leaves 
+than in the high HVAL leaf.
+
+# i)
+This implies that markups in the low and medium HVAL leaves will be more similar
+between brands than for the high HVAL leaf. A high markup for Tropicana in the 
+low HVAL leaf would cause them to lose more customers to competitors than in the
+high HVAL leaf.
+
+# ii)
+While I don't see what this might imply about the timing of sales between 
+stores, I believe it implies that in the low HVAL leaf, sales should occur at
+the same time between brands within the same store.
